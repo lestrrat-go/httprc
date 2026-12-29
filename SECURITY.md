@@ -12,7 +12,8 @@ Only the latest major version receives security fixes.
 | < v1.0.0 | :x: Unmaintained. Do not use |
 
 Unmaintained versions receive no fixes of any kind, including for issues already fixed in a supported version.
-Each advisory names the versions that carry the fix; a version not named there stays affected.
+Each advisory lists the affected and patched version ranges. A version that an advisory does not list is not
+necessarily affected.
 
 ## Reporting a Vulnerability
 
