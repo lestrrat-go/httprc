@@ -1,6 +1,10 @@
 Changes
 =======
 
+v3.0.7 UNRELEASED
+  * Bump `github.com/lestrrat-go/httpcc` to v1.0.2, which fixes a panic when a
+    `Cache-Control` directive has an empty value, such as `max-age=`.
+
 v3.0.6 07 Jun 2026
   * Back off on HTTP fetch failure (connection refused, DNS failure,
     timeout) by scheduling the next refresh at now+MinInterval, instead
