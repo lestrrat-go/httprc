@@ -1,7 +1,7 @@
 Changes
 =======
 
-v3.0.7 UNRELEASED
+v3.0.7 29 Dec 2026
   * Bump `github.com/lestrrat-go/httpcc` to v1.0.2, which fixes a panic when a
     `Cache-Control` directive has an empty value, such as `max-age=`.
 
