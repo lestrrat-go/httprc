@@ -63,6 +63,7 @@ linters:
       - linters:
           - contextcheck
           - exhaustruct
+          - exhaustruct_v5
         path: /*.go
       - linters:
           - errcheck
