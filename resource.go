@@ -22,7 +22,7 @@ type ResourceBase[T any] struct {
 	once        sync.Once
 	httpcl      HTTPClient
 	t           Transformer[T]
-	r           atomic.Value
+	r           atomic.Pointer[T]
 	next        atomic.Value
 	interval    time.Duration
 	minInterval atomic.Int64
@@ -126,14 +126,11 @@ func (r *ResourceBase[T]) Get(dst any) error {
 // If you would rather wait until the resource is fetched, you can use the
 // `Ready()` method to wait until the resource is ready (i.e. fetched at least once).
 func (r *ResourceBase[T]) Resource() T {
-	v := r.r.Load()
-	switch v := v.(type) {
-	case T:
-		return v
-	default:
-		var zero T
-		return zero
+	if v := r.r.Load(); v != nil {
+		return *v
 	}
+	var zero T
+	return zero
 }
 
 func (r *ResourceBase[T]) Next() time.Time {
@@ -261,7 +258,7 @@ func (r *ResourceBase[T]) Sync(ctx context.Context) error {
 	}
 
 	traceSink.Put(ctx, fmt.Sprintf("httprc.Resource.Sync: storing new value for %q", r.u))
-	r.r.Store(v)
+	r.r.Store(&v)
 	r.once.Do(func() { close(r.ready) })
 	traceSink.Put(ctx, fmt.Sprintf("httprc.Resource.Sync: stored value for %q", r.u))
 	return nil
