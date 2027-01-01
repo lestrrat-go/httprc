@@ -2,6 +2,7 @@ package httprc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,8 @@ type ResourceBase[T any] struct {
 	u           string
 	ready       chan struct{} // closed when the resource is ready (i.e. after first successful fetch)
 	once        sync.Once
+	failed      chan struct{}         // closed when a fetch attempt first fails
+	lastErr     atomic.Pointer[error] // error of the latest failed fetch attempt
 	httpcl      HTTPClient
 	t           Transformer[T]
 	r           atomic.Pointer[T]
@@ -78,6 +81,7 @@ func NewResource[T any](s string, transformer Transformer[T], options ...NewReso
 		t:        transformer,
 		interval: interval,
 		ready:    make(chan struct{}),
+		failed:   make(chan struct{}),
 	}
 	if httpcl != nil {
 		r.httpcl = httpcl
@@ -96,12 +100,48 @@ func (r *ResourceBase[T]) URL() string {
 // Ready returns an empty error when the resource is ready. If the context
 // is canceled before the resource is ready, it will return the error from
 // the context.
+//
+// Ready only returns once a fetch has succeeded: it keeps waiting while the
+// fetches fail. Use ReadyOrErr to stop waiting as soon as a fetch has failed.
+//
+// A future major version is expected to make Ready return the fetch error once
+// a fetch has failed, as ReadyOrErr does, with an option to keep waiting until
+// a fetch succeeds. The name of that option is not decided yet.
 func (r *ResourceBase[T]) Ready(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-r.ready:
 		return nil
+	}
+}
+
+// ReadyOrErr waits until the resource is ready or a fetch has failed. It
+// returns nil if the resource is ready, which is the case for good once any
+// fetch has succeeded, even if later refreshes fail. If fetches have failed
+// and none has succeeded yet, it returns the error of the latest failed
+// attempt right away, without waiting for the next scheduled refresh. If the
+// context is canceled while the first attempt is still in flight, it returns
+// the error from the context.
+//
+// Unlike Ready, it does not block while an endpoint keeps failing, so callers
+// can report a failing endpoint instead of waiting for the context to expire.
+func (r *ResourceBase[T]) ReadyOrErr(ctx context.Context) error {
+	select {
+	case <-r.ready:
+		return nil
+	case <-r.failed:
+		// Both channels are closed when a fetch failed and a later one
+		// succeeded, or the other way around. Either way the resource is
+		// usable, so ready wins over lastErr.
+		select {
+		case <-r.ready:
+			return nil
+		default:
+			return *r.lastErr.Load()
+		}
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -214,7 +254,40 @@ func httpClientFromContext(ctx context.Context) HTTPClient {
 	return http.DefaultClient
 }
 
+// Sync fetches the resource once and stores the transformed value. It records
+// a failure so that ReadyOrErr can report it; a success is recorded by closing
+// the ready channel in doSync.
+//
+// A Sync that fails because ctx was canceled or its deadline expired still
+// returns its error, but is not recorded: the caller gave up, which says nothing
+// about the endpoint. Any other failure is recorded, even if ctx has ended by
+// the time Sync returns.
 func (r *ResourceBase[T]) Sync(ctx context.Context) error {
+	err := r.doSync(ctx)
+	if err != nil && !endedByContext(ctx, err) {
+		// The first failure closes failed. Swapping makes that decision
+		// atomic, so it happens exactly once however many Syncs overlap (a
+		// scheduled fetch and a Refresh, say). The error is stored before the
+		// channel is closed, so a ReadyOrErr woken by failed always finds it.
+		if r.lastErr.Swap(&err) == nil {
+			close(r.failed)
+		}
+	}
+	return err
+}
+
+// endedByContext reports whether err is the result of ctx ending. The cause is
+// checked too, because net/http returns it instead of ctx.Err() when the context
+// was created with one.
+func endedByContext(ctx context.Context, err error) bool {
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return false
+	}
+	return errors.Is(err, ctxErr) || errors.Is(err, context.Cause(ctx))
+}
+
+func (r *ResourceBase[T]) doSync(ctx context.Context) error {
 	traceSink := traceSinkFromContext(ctx)
 	httpcl := r.httpcl
 	if httpcl == nil {

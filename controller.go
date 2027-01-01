@@ -7,8 +7,20 @@ import (
 )
 
 type Controller interface {
-	// Add adds a new `http.Resource` to the controller. If the resource already exists,
-	// it will return an error.
+	// Add adds a new resource to the controller. If the resource already
+	// exists, it will return an error.
+	//
+	// By default Add waits for the resource to be fetched once (by calling its
+	// Ready method). That wait does not time out unless you give Add a context
+	// with a deadline. Pass WithWaitReady(false) to skip it.
+	//
+	// A future major version is expected to make Add return the fetch error once
+	// a fetch has failed, instead of waiting for a fetch to succeed.
+	//
+	// If Add returns an error matching ErrNotReady, the resource is registered
+	// and is still fetched in the background. Calling Add again is not a retry:
+	// it returns an error matching ErrResourceAlreadyExists. Use Refresh to force
+	// another fetch.
 	Add(context.Context, Resource, ...AddOption) error
 
 	// Lookup a `httprc.Resource` by its URL. If the resource does not exist, it
@@ -112,13 +124,7 @@ func (c *controller) Lookup(ctx context.Context, u string) (Resource, error) {
 	return sendBackend[lookupRequest, Resource](ctx, c.incoming, req, reply)
 }
 
-// Add adds a new resource to the controller. If the resource already
-// exists, it will return an error.
-//
-// By default this function will automatically wait for the resource to be
-// fetched once (by calling `r.Ready()`). Note that the `r.Ready()` call will NOT
-// timeout unless you configure your context object with `context.WithTimeout`.
-// To disable waiting, you can specify the `WithWaitReady(false)` option.
+// Add implements Controller.Add.
 func (c *controller) Add(ctx context.Context, r Resource, options ...AddOption) error {
 	c.traceSink.Put(ctx, fmt.Sprintf("httprc controller: START Add(%q)", r.URL()))
 	defer c.traceSink.Put(ctx, fmt.Sprintf("httprc controller: END   Add(%q)", r.URL()))
