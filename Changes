@@ -1,12 +1,15 @@
 Changes
 =======
 
-v3.0.8
+v3.1.0 01 Jan 2027
   * Fix a panic where a server response could crash the program when the
     resource's type parameter is an interface type, such as `any`. This
     happened when the response was transformed into nil (e.g. JSON `null`),
     or into a different concrete type than the previous response (e.g. an
     object followed by an array).
+  * Add `ResourceBase.ReadyOrErr`, which works like `Ready` but returns the
+    fetch error once a fetch has failed, instead of waiting for a fetch to
+    succeed (#148). Thanks to @paulo-raca (#145).
 
 v3.0.7 29 Dec 2026
   * Bump `github.com/lestrrat-go/httpcc` to v1.0.2, which fixes a panic when a
