@@ -119,6 +119,14 @@ func (c *controller) Lookup(ctx context.Context, u string) (Resource, error) {
 // fetched once (by calling `r.Ready()`). Note that the `r.Ready()` call will NOT
 // timeout unless you configure your context object with `context.WithTimeout`.
 // To disable waiting, you can specify the `WithWaitReady(false)` option.
+//
+// A future major version is expected to make Add return the fetch error once a
+// fetch has failed, instead of waiting for a fetch to succeed.
+//
+// If Add returns an error matching ErrNotReady, the resource is registered and
+// is still fetched in the background. Calling Add again is not a retry: it
+// returns an error matching ErrResourceAlreadyExists. Use Refresh to force
+// another fetch.
 func (c *controller) Add(ctx context.Context, r Resource, options ...AddOption) error {
 	c.traceSink.Put(ctx, fmt.Sprintf("httprc controller: START Add(%q)", r.URL()))
 	defer c.traceSink.Put(ctx, fmt.Sprintf("httprc controller: END   Add(%q)", r.URL()))

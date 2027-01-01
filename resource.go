@@ -103,6 +103,10 @@ func (r *ResourceBase[T]) URL() string {
 //
 // Ready only returns once a fetch has succeeded: it keeps waiting while the
 // fetches fail. Use ReadyOrErr to stop waiting as soon as a fetch has failed.
+//
+// A future major version is expected to make Ready return the fetch error once
+// a fetch has failed, as ReadyOrErr does, with an option to keep waiting until
+// a fetch succeeds. The name of that option is not decided yet.
 func (r *ResourceBase[T]) Ready(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
