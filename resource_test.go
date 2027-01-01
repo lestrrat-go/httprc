@@ -544,6 +544,8 @@ func (c cancelOnClose) Close() error {
 	return nil
 }
 
+var errCause = errors.New("caller gave up")
+
 func TestResourceReadyOrErr(t *testing.T) {
 	t.Parallel()
 
@@ -782,7 +784,6 @@ func TestResourceReadyOrErr(t *testing.T) {
 
 	t.Run("a Sync ended by its context is not recorded as a failure", func(t *testing.T) {
 		t.Parallel()
-		errCause := errors.New("caller gave up")
 		testcases := []struct {
 			name    string
 			context func() (context.Context, context.CancelFunc)
