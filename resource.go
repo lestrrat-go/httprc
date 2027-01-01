@@ -258,11 +258,13 @@ func httpClientFromContext(ctx context.Context) HTTPClient {
 // a failure so that ReadyOrErr can report it; a success is recorded by closing
 // the ready channel in doSync.
 //
-// A Sync that fails after ctx has been canceled still returns its error, but is
-// not recorded: the caller gave up, which says nothing about the endpoint.
+// A Sync that fails because ctx was canceled or its deadline expired still
+// returns its error, but is not recorded: the caller gave up, which says nothing
+// about the endpoint. Any other failure is recorded, even if ctx has ended by
+// the time Sync returns.
 func (r *ResourceBase[T]) Sync(ctx context.Context) error {
 	err := r.doSync(ctx)
-	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+	if err != nil && !endedByContext(ctx, err) {
 		// The first failure closes failed. Swapping makes that decision
 		// atomic, so it happens exactly once however many Syncs overlap (a
 		// scheduled fetch and a Refresh, say). The error is stored before the
@@ -272,6 +274,17 @@ func (r *ResourceBase[T]) Sync(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// endedByContext reports whether err is the result of ctx ending. The cause is
+// checked too, because net/http returns it instead of ctx.Err() when the context
+// was created with one.
+func endedByContext(ctx context.Context, err error) bool {
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return false
+	}
+	return errors.Is(err, ctxErr) || errors.Is(err, context.Cause(ctx))
 }
 
 func (r *ResourceBase[T]) doSync(ctx context.Context) error {

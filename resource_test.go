@@ -524,6 +524,26 @@ func TestResourceInterfaceType(t *testing.T) {
 	}
 }
 
+type httpClientFunc func(*http.Request) (*http.Response, error)
+
+func (f httpClientFunc) Do(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// cancelOnClose is an empty response body that cancels a context when closed.
+type cancelOnClose struct {
+	cancel context.CancelFunc
+}
+
+func (cancelOnClose) Read([]byte) (int, error) {
+	return 0, io.EOF
+}
+
+func (c cancelOnClose) Close() error {
+	c.cancel()
+	return nil
+}
+
 func TestResourceReadyOrErr(t *testing.T) {
 	t.Parallel()
 
@@ -758,6 +778,81 @@ func TestResourceReadyOrErr(t *testing.T) {
 
 		require.NoError(t, resource.Sync(ctx))
 		require.NoError(t, resource.ReadyOrErr(ctx))
+	})
+
+	t.Run("a Sync ended by its context is not recorded as a failure", func(t *testing.T) {
+		t.Parallel()
+		errCause := errors.New("caller gave up")
+		testcases := []struct {
+			name    string
+			context func() (context.Context, context.CancelFunc)
+			want    error
+		}{
+			{
+				name:    "deadline",
+				context: func() (context.Context, context.CancelFunc) { return context.WithDeadline(ctx, time.Unix(0, 0)) },
+				want:    context.DeadlineExceeded,
+			},
+			{
+				name: "deadline with cause",
+				context: func() (context.Context, context.CancelFunc) {
+					return context.WithDeadlineCause(ctx, time.Unix(0, 0), errCause)
+				},
+				want: errCause,
+			},
+			{
+				name: "cancel with cause",
+				context: func() (context.Context, context.CancelFunc) {
+					cctx, cancel := context.WithCancelCause(ctx)
+					cancel(errCause)
+					return cctx, func() {}
+				},
+				want: errCause,
+			},
+		}
+		for _, tc := range testcases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = w.Write([]byte("ok"))
+				}))
+				t.Cleanup(srv.Close)
+
+				resource, err := httprc.NewResource[[]byte](srv.URL, httprc.BytesTransformer())
+				require.NoError(t, err)
+
+				ended, cancelEnded := tc.context()
+				defer cancelEnded()
+				require.ErrorIs(t, resource.Sync(ended), tc.want)
+
+				// Nothing has been recorded, so ReadyOrErr still waits.
+				tctx, cancelShort := context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancelShort()
+				require.Equal(t, context.DeadlineExceeded, resource.ReadyOrErr(tctx))
+			})
+		}
+	})
+
+	t.Run("an endpoint failure is recorded even if the context ends afterwards", func(t *testing.T) {
+		t.Parallel()
+		sctx, cancelSync := context.WithCancel(ctx)
+		defer cancelSync()
+
+		// The context ends while doSync closes the body, after it has already
+		// decided that the fetch failed with a 503.
+		client := httpClientFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{},
+				Body:       cancelOnClose{cancel: cancelSync},
+			}, nil
+		})
+		resource, err := httprc.NewResource[[]byte]("http://example.invalid/", httprc.BytesTransformer(), httprc.WithHTTPClient(client))
+		require.NoError(t, err)
+
+		require.ErrorContains(t, resource.Sync(sctx), "503")
+		require.ErrorIs(t, sctx.Err(), context.Canceled)
+		require.ErrorContains(t, readyOrErr(t, resource), "503")
 	})
 
 	t.Run("wakes every concurrent waiter", func(t *testing.T) {
