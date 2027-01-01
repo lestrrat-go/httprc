@@ -2,6 +2,7 @@ package httprc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -252,9 +253,12 @@ func httpClientFromContext(ctx context.Context) HTTPClient {
 // Sync fetches the resource once and stores the transformed value. It records
 // a failure so that ReadyOrErr can report it; a success is recorded by closing
 // the ready channel in doSync.
+//
+// A Sync that fails after ctx has been canceled still returns its error, but is
+// not recorded: the caller gave up, which says nothing about the endpoint.
 func (r *ResourceBase[T]) Sync(ctx context.Context) error {
 	err := r.doSync(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 		// The first failure closes failed. Swapping makes that decision
 		// atomic, so it happens exactly once however many Syncs overlap (a
 		// scheduled fetch and a Refresh, say). The error is stored before the

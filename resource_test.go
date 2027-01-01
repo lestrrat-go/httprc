@@ -737,6 +737,29 @@ func TestResourceReadyOrErr(t *testing.T) {
 		require.ErrorContains(t, readyOrErr(t, resource), "500")
 	})
 
+	t.Run("a canceled Sync is not recorded as a failure", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("ok"))
+		}))
+		t.Cleanup(srv.Close)
+
+		resource, err := httprc.NewResource[[]byte](srv.URL, httprc.BytesTransformer())
+		require.NoError(t, err)
+
+		canceled, cancelSync := context.WithCancel(ctx)
+		cancelSync()
+		require.ErrorIs(t, resource.Sync(canceled), context.Canceled)
+
+		// Nothing has been recorded, so ReadyOrErr still waits.
+		tctx, cancelShort := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancelShort()
+		require.ErrorIs(t, resource.ReadyOrErr(tctx), context.DeadlineExceeded)
+
+		require.NoError(t, resource.Sync(ctx))
+		require.NoError(t, resource.ReadyOrErr(ctx))
+	})
+
 	t.Run("wakes every concurrent waiter", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
