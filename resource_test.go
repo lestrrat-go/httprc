@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -466,4 +467,58 @@ func TestResourceIntervals(t *testing.T) {
 		resource.SetBusy(false)
 		require.False(t, resource.IsBusy())
 	})
+}
+
+func TestResourceInterfaceType(t *testing.T) {
+	t.Parallel()
+
+	testcases := []struct {
+		name   string
+		bodies []string
+		want   []any
+	}{
+		{
+			name:   "null response",
+			bodies: []string{`null`, `{"a":"b"}`, `null`},
+			want:   []any{nil, map[string]any{"a": "b"}, nil},
+		},
+		{
+			name:   "concrete type changes",
+			bodies: []string{`{}`, `[]`, `"s"`},
+			want:   []any{map[string]any{}, []any{}, "s"},
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var body atomic.Value
+			body.Store(tc.bodies[0])
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, body.Load().(string))
+			}))
+			t.Cleanup(srv.Close)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			t.Cleanup(cancel)
+
+			ctrl, err := httprc.NewClient().Start(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { ctrl.Shutdown(time.Second) })
+
+			resource, err := httprc.NewResource[any](srv.URL, httprc.JSONTransformer[any]())
+			require.NoError(t, err)
+
+			// Add and Refresh both run Sync on a worker goroutine.
+			require.NoError(t, ctrl.Add(ctx, resource))
+			require.Equal(t, tc.want[0], resource.Resource())
+
+			for i := 1; i < len(tc.bodies); i++ {
+				body.Store(tc.bodies[i])
+				require.NoError(t, ctrl.Refresh(ctx, srv.URL))
+				require.Equal(t, tc.want[i], resource.Resource())
+			}
+		})
+	}
 }
